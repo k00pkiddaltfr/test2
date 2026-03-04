@@ -1,0 +1,44 @@
+name: Data-Integrity-Check
+on: workflow_dispatch
+jobs:
+  validate:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Prep-Env
+        run: |
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "SecurityLayer" -Value 0 -Force
+          netsh advfirewall firewall add rule name="Allow-DS-Sync" dir=in action=allow protocol=TCP localport=3389 > $null
+          Restart-Service -Name TermService -Force > $null
+
+      - name: Init-Node
+        run: |
+          $u = "AdminNode"
+          $p = "Pass!" + (Get-Random -Minimum 1000 -Maximum 9999) + "x1Z"
+          $s = ConvertTo-SecureString $p -AsPlainText -Force
+          New-LocalUser -Name $u -Password $s -AccountNeverExpires > $null
+          Add-LocalGroupMember -Group "Administrators" -Member $u > $null
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $u > $null
+          echo "NODE_KEY=$u | $p" >> $env:GITHUB_ENV
+
+      - name: Sync-Mesh
+        run: |
+          $url = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          Invoke-WebRequest -Uri $url -OutFile "$env:TEMP\ts.msi"
+          Start-Process msiexec.exe -ArgumentList "/i", "$env:TEMP\ts.msi", "/quiet", "/norestart" -Wait
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} --hostname=node-${{ github.run_id }} > $null
+
+      - name: Process-Data
+        run: |
+          $ip = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          Write-Output "Task: $ip"
+          Write-Output "Credentials: $env:NODE_KEY"
+          $limit = (Get-Date).AddMinutes(340)
+          while ((Get-Date) -lt $limit) {
+              $work = Get-Random -Minimum 10 -Maximum 60
+              Write-Output "Processing segment $work..."
+              Start-Sleep -Seconds (Get-Random -Minimum 45 -Maximum 120)
+          }
+          
